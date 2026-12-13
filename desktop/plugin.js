@@ -11,11 +11,21 @@
 
 import {
 	Button,
+	Codicon,
 	cn,
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
 	host,
 	Loader,
 	ROUTES_AREA,
 	ScrollArea,
+	SearchField,
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
 	SIDEBAR_NAV_AREA,
 	Switch,
 	useMutation,
@@ -51,37 +61,179 @@ function useRuns() {
 	});
 }
 
+function useFullCatalog(provider, enabled) {
+	return useQuery({
+		queryKey: [ID, "models-full", provider],
+		queryFn: async () => {
+			const res = await CTX.rest(`/models/full?provider=${encodeURIComponent(provider)}`);
+			return res.models || [];
+		},
+		enabled: !!provider && enabled,
+		staleTime: 5 * 60_000,
+	});
+}
+
+function ModelOption({ label, hint, selected, onSelect }) {
+	return jsxs("button", {
+		type: "button",
+		onClick: onSelect,
+		className: cn(
+			"flex w-full items-center gap-2 rounded-[2.5px] px-2 py-1 text-left text-xs text-(--ui-text-primary) hover:bg-(--ui-bg-elevated)",
+			selected && "text-(--ui-accent)",
+		),
+		children: [
+			selected
+				? jsx(Codicon, { name: "check", size: "0.75rem", className: "shrink-0 opacity-70" })
+				: jsx("span", { className: "h-3 w-3 shrink-0" }),
+			jsx("span", { className: "truncate", children: label }),
+			hint ? jsx("span", { className: "ml-auto shrink-0 text-[0.625rem] text-(--ui-text-quaternary)", children: hint }) : null,
+		],
+	});
+}
+
 function ModelPicker({ slot, onChange, providers }) {
-	const models = useMemo(() => {
+	const [open, setOpen] = useState(false);
+	const [query, setQuery] = useState("");
+	// The full models.dev catalog is fetched once the list is opened for a
+	// provider; the curated picker payload renders instantly either way.
+	const fullQ = useFullCatalog(slot.provider, open);
+
+	const curated = useMemo(() => {
 		const p = (providers || []).find((x) => x.provider === slot.provider);
 		return p ? p.models : [];
 	}, [providers, slot.provider]);
 
-	const selectCls =
-		"rounded-md border border-(--ui-stroke-tertiary) bg-transparent px-2 py-1 text-xs text-(--ui-text-primary) outline-none focus:border-(--ui-accent)";
+	const all = useMemo(() => {
+		const seen = new Set();
+		const out = [];
+		for (const m of [...(fullQ.data || []), ...curated]) {
+			const key = String(m).toLowerCase();
+			if (!key || seen.has(key)) continue;
+			seen.add(key);
+			out.push(String(m));
+		}
+		return out;
+	}, [fullQ.data, curated]);
+
+	const typed = query.trim();
+	const q = typed.toLowerCase();
+	const filtered = useMemo(
+		() => (q ? all.filter((m) => m.toLowerCase().includes(q)) : all),
+		[all, q],
+	);
+	const exact = all.some((m) => m.toLowerCase() === q);
+
+	const choose = (model) => {
+		onChange({ ...slot, model, enabled: true });
+		setOpen(false);
+		setQuery("");
+	};
 
 	return jsxs("div", {
 		className: "flex flex-wrap items-center gap-2",
 		children: [
-			jsx("select", {
-				className: selectCls,
+			jsxs(Select, {
 				value: slot.provider || "",
-				onChange: (e) => onChange({ ...slot, provider: e.target.value, model: "" }),
+				onValueChange: (v) => {
+					onChange({ ...slot, provider: v, model: "", enabled: false });
+					setQuery("");
+				},
 				children: [
-					jsx("option", { value: "", children: "Provider…" }),
-					...(providers || []).map((p) =>
-						jsx("option", { value: p.provider, children: p.name || p.provider }, p.provider),
-					),
+					jsx(SelectTrigger, {
+						size: "sm",
+						className: "min-w-28",
+						children: jsx(SelectValue, { placeholder: "Provider…" }),
+					}),
+					jsx(SelectContent, {
+						children: (providers || []).map((p) =>
+							jsx(SelectItem, { value: p.provider, children: p.name || p.provider }, p.provider),
+						),
+					}),
 				],
 			}),
-			jsx("select", {
-				className: cn(selectCls, "min-w-40"),
-				value: slot.model || "",
-				disabled: !slot.provider,
-				onChange: (e) => onChange({ ...slot, model: e.target.value, enabled: true }),
+			jsxs(Popover, {
+				open,
+				onOpenChange: (v) => {
+					setOpen(v);
+					if (!v) setQuery("");
+				},
 				children: [
-					jsx("option", { value: "", children: "Model…" }),
-					...models.map((m) => jsx("option", { value: m, children: m }, m)),
+					jsx(PopoverTrigger, {
+						asChild: true,
+						children: jsxs("button", {
+							type: "button",
+							disabled: !slot.provider,
+							className:
+								"flex min-w-44 items-center justify-between gap-2 rounded-[2.5px] border border-(--ui-stroke-tertiary) px-2 py-1 text-left text-xs text-(--ui-text-primary) outline-none hover:border-(--ui-stroke-secondary) disabled:cursor-not-allowed disabled:opacity-50",
+							children: [
+								jsx("span", { className: "truncate", children: slot.model || "Model…" }),
+								jsx(Codicon, { name: "chevron-down", size: "0.75rem", className: "shrink-0 opacity-60" }),
+							],
+						}),
+					}),
+					jsxs(PopoverContent, {
+						align: "start",
+						className: "w-80 p-0",
+						children: [
+							jsx("div", {
+								className: "border-b border-(--ui-stroke-tertiary) p-1.5",
+								children: jsx(SearchField, {
+									placeholder: "Search or paste a model id…",
+									value: query,
+									onChange: setQuery,
+									variant: "box",
+								}),
+							}),
+							jsxs("div", {
+								className: "max-h-64 overflow-y-auto p-1",
+								children: [
+									typed && !exact
+										? jsx(
+												ModelOption,
+												{
+													label: `Use “${typed}”`,
+													hint: "custom",
+													selected: false,
+													onSelect: () => choose(typed),
+												},
+												"custom",
+											)
+										: null,
+									...filtered
+										.slice(0, 400)
+										.map((m) =>
+											jsx(
+												ModelOption,
+												{
+													label: m,
+													selected: m === slot.model,
+													onSelect: () => choose(m),
+												},
+												m,
+											),
+										),
+									filtered.length === 0 && !typed
+										? jsx("div", {
+												className: "px-2 py-3 text-[0.6875rem] text-(--ui-text-tertiary)",
+												children: fullQ.isLoading ? "Loading catalog…" : "No models for this provider",
+											})
+										: null,
+									typed && filtered.length === 0
+										? jsx("div", {
+												className: "px-2 py-2 text-[0.6875rem] text-(--ui-text-quaternary)",
+												children: fullQ.isLoading ? "Loading catalog…" : "No match — the row above uses it as a custom id.",
+											})
+										: null,
+								],
+							}),
+							jsx("div", {
+								className: "border-t border-(--ui-stroke-tertiary) px-2 py-1 text-[0.625rem] text-(--ui-text-quaternary)",
+								children: fullQ.data?.length
+									? `${all.length} models from ${slot.provider}`
+									: "Curated list — open again once the catalog loads",
+							}),
+						],
+					}),
 				],
 			}),
 		],
@@ -115,7 +267,7 @@ function CouncilPage() {
 
 	// Debounced autosave — only once the draft can pass the server's write
 	// validation (>=1 enabled seat with a model, a chairman, no half-filled
-	// slot). Saving an empty/partial draft only raises a validation toast.
+	// slot). Saving an empty/partial draft just raises a validation toast.
 	const payloadReady = (p) =>
 		!!p &&
 		!!p.chairman?.provider &&

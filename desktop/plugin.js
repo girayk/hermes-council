@@ -78,7 +78,7 @@ function ModelPicker({ slot, onChange, providers }) {
 				className: cn(selectCls, "min-w-40"),
 				value: slot.model || "",
 				disabled: !slot.provider,
-				onChange: (e) => onChange({ ...slot, model: e.target.value }),
+				onChange: (e) => onChange({ ...slot, model: e.target.value, enabled: true }),
 				children: [
 					jsx("option", { value: "", children: "Model…" }),
 					...models.map((m) => jsx("option", { value: m, children: m }, m)),
@@ -113,9 +113,18 @@ function CouncilPage() {
 		onError: (e) => host.notifyError?.(String(e?.message || e)),
 	});
 
-	// Debounced autosave.
+	// Debounced autosave — only once the draft can pass the server's write
+	// validation (>=1 enabled seat with a model, a chairman, no half-filled
+	// slot). Saving an empty/partial draft only raises a validation toast.
+	const payloadReady = (p) =>
+		!!p &&
+		!!p.chairman?.provider &&
+		!!p.chairman?.model &&
+		(p.members || []).some((m) => m.provider && m.model && m.enabled !== false) &&
+		!(p.members || []).some((m) => !!m.provider !== !!m.model) &&
+		!(p.judge && !!p.judge.provider !== !!p.judge.model);
 	useEffect(() => {
-		if (!draft) return;
+		if (!draft || !payloadReady(draft)) return;
 		const t = setTimeout(() => save.mutate(draft), 600);
 		return () => clearTimeout(t);
 	}, [draft]); // eslint-disable-line react-hooks/exhaustive-deps

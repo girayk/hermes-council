@@ -5,6 +5,7 @@ provider credentials via the engine (call_llm). Routes:
   GET  /config      — the single fixed-roster preset
   POST /config      — save seat/judge/chairman model assignments
   GET  /models      — the user's configured providers+models (picker source)
+  GET  /models/full — cached provider catalog plus curated models
   GET  /runs        — recent deliberations
 """
 from __future__ import annotations
@@ -104,13 +105,14 @@ def get_full_models(provider: str = ""):
     models: list[str] = []
     try:
         from agent.models_dev import list_provider_models
-        models.extend(str(m) for m in (list_provider_models(slug) or []) if str(m).strip())
+        models.extend(str(m) for m in (list_provider_models(slug, allow_network=False) or []) if str(m).strip())
     except Exception:
         pass
     try:
         from hermes_cli.inventory import build_models_payload, load_picker_context
         payload = build_models_payload(
-            load_picker_context(), for_picker=True, non_blocking_catalogs=True)
+            load_picker_context(), for_picker=True, non_blocking_catalogs=True,
+            probe_custom_providers=False)
         for r in payload.get("providers", []) or []:
             if isinstance(r, dict) and str(r.get("slug") or "") == slug:
                 models.extend(str(m) for m in (r.get("models") or []) if str(m).strip())

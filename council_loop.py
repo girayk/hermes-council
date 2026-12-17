@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor, wait as _futures_wait
 from typing import Any
 
 from agent import auxiliary_client as _auxiliary_client
-from agent.message_content import flatten_message_text  # noqa: F401  (re-export parity with moa_loop)
+from agent import moa_loop
 from agent.moa_alternation import destination_key, is_role_alternation_rejection, merge_same_role_messages
 from agent.moa_loop import (
     _ADVISORY_INSTRUCTION,
@@ -49,6 +49,7 @@ from agent.moa_loop import (
     _tool_activity_since_last_user,
     _trim_messages_for_reference,
     _with_cache_disabled,
+    flatten_message_text,
     peel_reference_guidance,
 )
 from agent.usage_pricing import CanonicalUsage
@@ -63,6 +64,12 @@ __all__ = [
     "resolve_council_chairman",
     "peel_reference_guidance",
 ]
+
+
+def _call_runtime(runtime: dict[str, Any]) -> dict[str, Any]:
+    # Newer hosts keep internal pool metadata in the shared runtime snapshot.
+    prepare = getattr(moa_loop, "_call_runtime", None)
+    return prepare(runtime) if prepare else runtime
 
 
 def _call_llm(**kwargs: Any) -> Any:
@@ -389,7 +396,7 @@ def aggregate_rankings(rankings: list[list[str]], all_labels: list[str]) -> list
 
 def _run_member(slot: dict[str, Any], member_view: list[dict[str, Any]], *, temperature: float | None,
                 timeout: float | None = None, context_length_cache: Any = None,
-                cache_disabled: Any = None, cache_ttl: Any = None) -> tuple[str, Any]:
+                cache_disabled: Any = None, cache_opts: dict[str, Any]) -> tuple[str, Any]:
     """One Stage-1 member call; returns ``(text, accounting)``. Runs in a thread pool;
     exceptions propagate to the collector (the member is dropped with a failure note)."""
     runtime = _slot_runtime(slot)
@@ -399,10 +406,10 @@ def _run_member(slot: dict[str, Any], member_view: list[dict[str, Any]], *, temp
     role_message = _member_role_message(slot)
     messages = [m for m in (role_message, {"role": "system", "content": _MEMBER_SYSTEM_PROMPT}) if m] + list(member_view)
     trimmed = _trim_messages_for_reference(messages, slot, runtime, context_length_cache=context_length_cache)
-    trimmed = _maybe_apply_moa_cache_control(trimmed, _with_cache_disabled(runtime, cache_disabled), cache_ttl=cache_ttl)
+    trimmed = _maybe_apply_moa_cache_control(trimmed, _with_cache_disabled(runtime, cache_disabled), **cache_opts)
     response = _call_llm(
         task="council_member", messages=trimmed, temperature=temperature,
-        timeout=timeout, reasoning_config=_slot_reasoning_config(slot), **runtime,
+        timeout=timeout, reasoning_config=_slot_reasoning_config(slot), **_call_runtime(runtime),
     )
     text = _extract_text(response) or "(empty response)"
     usage, cost, status, source = _price_reference_response(response, slot, runtime)
@@ -428,14 +435,14 @@ def _review_messages(member_view: list[dict[str, Any]], answers: list[tuple[str,
 
 def _run_reviewer(slot: dict[str, Any], task: str, review_messages: list[dict[str, Any]], *,
                   timeout: float | None = None, context_length_cache: Any = None,
-                  cache_disabled: Any = None, cache_ttl: Any = None) -> tuple[str, Any]:
+                  cache_disabled: Any = None, cache_opts: dict[str, Any]) -> tuple[str, Any]:
     """One Stage-2 review/judge call; returns ``(text, accounting)``. Raises on failure."""
     runtime = _slot_runtime(slot)
     trimmed = _trim_messages_for_reference(review_messages, slot, runtime, context_length_cache=context_length_cache)
-    trimmed = _maybe_apply_moa_cache_control(trimmed, _with_cache_disabled(runtime, cache_disabled), cache_ttl=cache_ttl)
+    trimmed = _maybe_apply_moa_cache_control(trimmed, _with_cache_disabled(runtime, cache_disabled), **cache_opts)
     response = _call_llm(
         task=task, messages=trimmed, temperature=None, timeout=timeout,
-        reasoning_config=_slot_reasoning_config(slot), **runtime,
+        reasoning_config=_slot_reasoning_config(slot), **_call_runtime(runtime),
     )
     text = _extract_text(response) or "(empty response)"
     usage, cost, status, source = _price_reference_response(response, slot, runtime)
@@ -571,10 +578,13 @@ class CouncilChatCompletions:
         """Stages 1 + 2; returns the cacheable turn state."""
         stage_timeout = _stage_timeout(preset)
         member_temperature = _preset_temperature(preset, "member_temperature")
-        cache_disabled, cache_ttl = _agent_cache_opts(self._agent)
+        cache_disabled, cache_ttl, *auto = _agent_cache_opts(self._agent)
+        cache_opts = {"cache_ttl": cache_ttl}
+        if auto:  # Older hosts have only the first two fields and no auto keyword.
+            cache_opts["cache_ttl_auto"] = auto[0]
         ctx_len_cache: dict[tuple[str, str], int | None] = {}
         worker_opts = dict(timeout=stage_timeout, context_length_cache=ctx_len_cache,
-                           cache_disabled=cache_disabled, cache_ttl=cache_ttl)
+                           cache_disabled=cache_disabled, cache_opts=cache_opts)
 
         # ---- Stage 1: members answer in parallel ----
         jobs = [(functools.partial(_run_member), (slot, member_view),
@@ -736,7 +746,7 @@ class CouncilChatCompletions:
         chairman = prepared["chairman"]
         if str(chairman.get("provider") or "").strip().lower() == "council":
             raise RuntimeError("Council chairman cannot be another Council preset")
-        chairman_runtime = _slot_runtime(chairman)
+        chairman_runtime = dict(_call_runtime(_slot_runtime(chairman)))
         chairman_messages, tools = MoAChatCompletions._plan_aggregator_cache(
             self, prepared["messages"], api_kwargs.get("tools"), prepared.get("guidance"), chairman_runtime,
         )

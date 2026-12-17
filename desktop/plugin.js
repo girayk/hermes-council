@@ -91,7 +91,7 @@ function ModelOption({ label, hint, selected, onSelect }) {
 	});
 }
 
-function ModelPicker({ slot, onChange, providers }) {
+function ModelPicker({ slot, onChange, providers, required = false }) {
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	// The full models.dev catalog is fetched once the list is opened for a
@@ -236,6 +236,12 @@ function ModelPicker({ slot, onChange, providers }) {
 					}),
 				],
 			}),
+			slot.provider && !required
+				? jsx(Button, {
+						onClick: () => onChange({ ...slot, provider: "", model: "", enabled: false }),
+						children: "Clear",
+					})
+				: null,
 		],
 	});
 }
@@ -245,12 +251,10 @@ function CouncilPage() {
 	const cfgQ = useCouncilConfig();
 	const provQ = useProviders();
 	const runsQ = useRuns();
-	const [draft, setDraft] = useState(null);
-
-	// Seed the draft from the loaded config once.
-	useEffect(() => {
-		if (cfgQ.data?.preset && !draft) setDraft(cfgQ.data.preset);
-	}, [cfgQ.data, draft]);
+	// A background refetch must never write the loaded preset back to disk.
+	const [edits, setEdits] = useState(null);
+	const draft = edits ?? cfgQ.data?.preset;
+	const setDraft = (update) => setEdits((prev) => update(prev ?? cfgQ.data.preset));
 
 	const save = useMutation({
 		mutationFn: (preset) =>
@@ -276,10 +280,10 @@ function CouncilPage() {
 		!(p.members || []).some((m) => !!m.provider !== !!m.model) &&
 		!(p.judge && !!p.judge.provider !== !!p.judge.model);
 	useEffect(() => {
-		if (!draft || !payloadReady(draft)) return;
-		const t = setTimeout(() => save.mutate(draft), 600);
+		if (!edits || !payloadReady(edits) || save.isPending || save.variables === edits) return;
+		const t = setTimeout(() => save.mutate(edits), 600);
 		return () => clearTimeout(t);
-	}, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
+	}, [edits, save.isPending, save.variables]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const setSeat = (i, slot) =>
 		setDraft((prev) => ({ ...prev, members: prev.members.map((s, j) => (j === i ? { ...s, ...slot } : s)) }));
@@ -384,6 +388,7 @@ function CouncilPage() {
 						jsx("div", {
 							className: "mt-2",
 							children: jsx(ModelPicker, {
+								required: true,
 								slot: draft.chairman || { provider: "", model: "" },
 								providers: provQ.data,
 								onChange: (slot) => setDraft((prev) => ({ ...prev, chairman: { ...prev.chairman, ...slot } })),
@@ -406,9 +411,16 @@ function CouncilPage() {
 
 				jsx(Button, {
 					onClick: () => save.mutate(draft),
-					disabled: save.isPending,
+					disabled: save.isPending || !payloadReady(draft),
 					children: save.isPending ? "Saving…" : "Save council",
 				}),
+
+				!payloadReady(draft)
+					? jsx("p", {
+							className: "text-xs text-(--ui-text-tertiary)",
+							children: "To save, choose a provider and model for at least one seat and the Chairman. Complete or clear any other selections.",
+						})
+					: null,
 
 				runsQ.data?.length
 					? jsxs("div", {

@@ -1,0 +1,47 @@
+name: Council tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      HERMES_AGENT_SRC: ${{ github.workspace }}/hermes-agent
+      HERMES_HOME: ${{ github.workspace }}/council-test
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: hermes-council
+      - name: Check desktop module syntax
+        run: node --input-type=module --check < hermes-council/desktop/plugin.js
+      - name: Check out the Hermes host
+        uses: actions/checkout@v6
+        with:
+          repository: NousResearch/hermes-agent
+          ref: d78223be6f18db323fe69c301dfc51c3f526172d
+          path: hermes-agent
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install Hermes and test dependencies
+        working-directory: hermes-agent
+        run: |
+          python -m pip install uv
+          uv sync --frozen --group dev --extra web
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Run plugin tests with isolated config and mocked model calls
+        working-directory: hermes-council/tests
+        run: python -m pytest -q
+      - name: Validate plugin with Hermes
+        run: hermes plugins validate "$GITHUB_WORKSPACE/hermes-council"

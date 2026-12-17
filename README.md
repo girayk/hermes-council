@@ -36,7 +36,7 @@ or `hermes council configure`). Stage 2 is fully anonymous: reviewers never see 
 names, roles, or model ids (karpathy's anti-favoritism rule, enforced by tests).
 Unassigned seats are skipped.
 
-Optional slots:
+Judge and Chairman:
 
 - **Judge** — when set, one model ranks the anonymized answers in a single call instead
   of full peer review.
@@ -56,15 +56,26 @@ git clone https://github.com/girayk/hermes-council ~/.hermes/plugins/hermes-coun
 hermes plugins enable hermes-council
 ```
 
-Requires a working Hermes install with at least two configured provider models
-(any providers — Qwen, OpenRouter, Anthropic, OpenAI, local…). Restart the
-desktop app / gateway after enabling.
+Already installed from this GitHub repository? Run `hermes plugins update hermes-council`.
+Catalog installs follow the commit approved in the Hermes catalog and may lag this release.
+Restart the desktop app or gateway after installing or updating. Configure your
+provider in Hermes first. You can use the same model for a seat and the Chairman.
 
 ## Configure
 
-**Desktop:** the plugin ships a **/council** panel (sidebar → Council): each seat shows
-its name + duty, you pick provider/model from your configured catalog; Judge and
-Chairman below; autosaves to `council:` in config.yaml.
+### First run in Hermes Desktop
+
+1. Open **Council** in the sidebar. Pick a provider for the first seat, then
+   open **Model**. Search the list or paste a model ID and choose **Use “…”**.
+   A custom ID must be available to your provider account.
+2. Pick a provider and model for **Chairman**. Leave **Judge** empty for peer
+   review. Add a second seat if you want the models to review one another.
+3. Complete or clear any partial selections. The panel autosaves when at least
+   one seat and the Chairman are assigned. Click **Save council** to save immediately.
+4. In chat, try `/council What are the trade-offs of SQLite and PostgreSQL for a small team?`
+
+Each assigned model receives the relevant conversation and calls may be billed
+by your providers. Start with one seat and the Chairman for a two-call trial.
 
 **CLI:**
 
@@ -133,7 +144,7 @@ de-anonymizes: `Response A (First-Principles Analyst (qwen:qwen3.8-max))`.
 
 ```bash
 hermes plugins validate ~/.hermes/plugins/hermes-council   # manifest, security scan, desktop surface
-cd tests && HERMES_HOME=/tmp/council-test pytest -q        # 35 tests (engine, config, anonymity guards)
+cd tests && HERMES_HOME=/tmp/council-test pytest -q        # engine, config, dashboard and anonymity checks
 ```
 
 ## Credits

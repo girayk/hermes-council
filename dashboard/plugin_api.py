@@ -88,6 +88,45 @@ def get_models():
     return {"providers": out}
 
 
+@router.get("/models/full")
+def get_full_models(provider: str = ""):
+    """Every model id the provider is known to serve — the picker's long tail.
+
+    ``/models`` is the curated picker payload (what the desktop model menu
+    shows); it hides most of an aggregator's catalog (OpenRouter: 45 of 366).
+    This route unions the models.dev catalog for the provider with that same
+    curated list, so a seat can be pointed at any model the provider serves.
+    Disk-cache only — no live probe, no network wait.
+    """
+    slug = str(provider or "").strip().lower()
+    if not slug or slug in ("council", "moa"):
+        return {"provider": slug, "models": []}
+    models: list[str] = []
+    try:
+        from agent.models_dev import list_provider_models
+        models.extend(str(m) for m in (list_provider_models(slug) or []) if str(m).strip())
+    except Exception:
+        pass
+    try:
+        from hermes_cli.inventory import build_models_payload, load_picker_context
+        payload = build_models_payload(
+            load_picker_context(), for_picker=True, non_blocking_catalogs=True)
+        for r in payload.get("providers", []) or []:
+            if isinstance(r, dict) and str(r.get("slug") or "") == slug:
+                models.extend(str(m) for m in (r.get("models") or []) if str(m).strip())
+    except Exception:
+        pass
+    seen: set[str] = set()
+    out: list[str] = []
+    for m in models:
+        key = m.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(m)
+    return {"provider": slug, "models": out}
+
+
 @router.get("/runs")
 async def runs(limit: int = 30):
     return {"runs": _mod("runstore").list_runs(limit)}

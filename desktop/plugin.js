@@ -31,6 +31,7 @@ import {
 	useMutation,
 	useQuery,
 	useQueryClient,
+	useValue,
 } from "@hermes/plugin-sdk";
 import { useEffect, useMemo, useState } from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
@@ -38,37 +39,60 @@ import { jsx, jsxs } from "react/jsx-runtime";
 const ID = "hermes-council";
 let CTX = null;
 
-function useCouncilConfig() {
+function ownerScope(owner) {
+	const connectionId = owner?.connectionId?.trim();
+	const profile = owner?.profile?.trim();
+	return connectionId && profile ? JSON.stringify([connectionId, profile]) : null;
+}
+
+function useCouncilScope() {
+	return ownerScope(useValue(host.state.focusedSessionOwner));
+}
+
+function restForScope(scope, path, opts) {
+	// pluginRest captures focusedSessionOwner synchronously while constructing
+	// its request. Keep validation and dispatch in this same synchronous turn.
+	if (ownerScope(host.state.focusedSessionOwner.get()) !== scope) {
+		throw new Error("The active Council agent changed before the request was sent.");
+	}
+	return CTX.rest(path, opts);
+}
+
+function useCouncilConfig(scope) {
 	return useQuery({
-		queryKey: [ID, "config"],
-		queryFn: () => CTX.rest("/config"),
+		queryKey: [ID, scope, "config"],
+		enabled: scope !== null,
+		queryFn: () => restForScope(scope, "/config"),
 		staleTime: 30_000,
 	});
 }
 
-function useProviders() {
+function useProviders(scope) {
 	return useQuery({
-		queryKey: [ID, "models"],
-		queryFn: async () => (await CTX.rest("/models")).providers || [],
+		queryKey: [ID, scope, "models"],
+		enabled: scope !== null,
+		queryFn: async () => (await restForScope(scope, "/models")).providers || [],
 		staleTime: 60_000,
 	});
 }
 
-function useRuns() {
+function useRuns(scope) {
 	return useQuery({
-		queryKey: [ID, "runs"],
-		queryFn: async () => (await CTX.rest("/runs?limit=20")).runs || [],
+		queryKey: [ID, scope, "runs"],
+		enabled: scope !== null,
+		queryFn: async () => (await restForScope(scope, "/runs?limit=20")).runs || [],
 	});
 }
 
 function useFullCatalog(provider, enabled) {
+	const scope = useCouncilScope();
 	return useQuery({
-		queryKey: [ID, "models-full", provider],
+		queryKey: [ID, scope, "models-full", provider],
+		enabled: scope !== null && !!provider && enabled,
 		queryFn: async () => {
-			const res = await CTX.rest(`/models/full?provider=${encodeURIComponent(provider)}`);
+			const res = await restForScope(scope, `/models/full?provider=${encodeURIComponent(provider)}`);
 			return res.models || [];
 		},
-		enabled: !!provider && enabled,
 		staleTime: 5 * 60_000,
 	});
 }
@@ -247,24 +271,33 @@ function ModelPicker({ slot, onChange, providers, required = false }) {
 }
 
 function CouncilPage() {
+	const scope = useCouncilScope();
 	const qc = useQueryClient();
-	const cfgQ = useCouncilConfig();
-	const provQ = useProviders();
-	const runsQ = useRuns();
-	// A background refetch must never write the loaded preset back to disk.
-	const [edits, setEdits] = useState(null);
-	const draft = edits ?? cfgQ.data?.preset;
-	const setDraft = (update) => setEdits((prev) => update(prev ?? cfgQ.data.preset));
+	const cfgQ = useCouncilConfig(scope);
+	const provQ = useProviders(scope);
+	const runsQ = useRuns(scope);
+	// Edits belong to one connection-qualified owner. A background refetch must
+	// never write the loaded preset back to disk or carry edits to another agent.
+	const [edit, setEdit] = useState(null);
+	const draft = edit?.scope === scope ? edit.preset : cfgQ.data?.preset;
+	const setDraft = (update) => {
+		if (!scope) return;
+		setEdit((prev) => {
+			const base = prev?.scope === scope ? prev.preset : cfgQ.data?.preset;
+			return base ? { scope, preset: update(base) } : prev;
+		});
+	};
+	useEffect(() => setEdit(null), [scope]);
 
 	const save = useMutation({
-		mutationFn: (preset) =>
-			CTX.rest("/config", {
+		mutationFn: ({ scope: targetScope, preset }) =>
+			restForScope(targetScope, "/config", {
 				method: "POST",
 				body: { presets: { default: preset }, default_preset: "default" },
 			}),
-		onSuccess: (res) => {
+		onSuccess: (res, variables) => {
 			if (res?.error) host.notifyError?.(res.error);
-			else qc.invalidateQueries({ queryKey: [ID, "config"] });
+			else qc.invalidateQueries({ queryKey: [ID, variables.scope, "config"] });
 		},
 		onError: (e) => host.notifyError?.(String(e?.message || e)),
 	});
@@ -280,14 +313,15 @@ function CouncilPage() {
 		!(p.members || []).some((m) => !!m.provider !== !!m.model) &&
 		!(p.judge && !!p.judge.provider !== !!p.judge.model);
 	useEffect(() => {
-		if (!edits || !payloadReady(edits) || save.isPending || save.variables === edits) return;
-		const t = setTimeout(() => save.mutate(edits), 600);
+		if (!scope || edit?.scope !== scope || !payloadReady(edit.preset) || save.isPending || save.variables === edit) return;
+		const t = setTimeout(() => save.mutate(edit), 600);
 		return () => clearTimeout(t);
-	}, [edits, save.isPending, save.variables]); // eslint-disable-line react-hooks/exhaustive-deps
+	}, [scope, edit, save.isPending, save.variables]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	const setSeat = (i, slot) =>
 		setDraft((prev) => ({ ...prev, members: prev.members.map((s, j) => (j === i ? { ...s, ...slot } : s)) }));
 
+	if (!scope) return jsx("div", { className: "p-5 text-xs text-(--ui-text-tertiary)", children: "Open a chat to choose which agent this Council belongs to." });
 	if (cfgQ.isLoading || provQ.isLoading) return jsx(Loader, {});
 	if (!draft) return jsx("div", { className: "p-5 text-xs text-(--ui-text-tertiary)", children: "Loading council…" });
 
@@ -410,8 +444,8 @@ function CouncilPage() {
 				}),
 
 				jsx(Button, {
-					onClick: () => save.mutate(draft),
-					disabled: save.isPending || !payloadReady(draft),
+					onClick: () => save.mutate(edit?.scope === scope ? edit : { scope, preset: draft }),
+					disabled: save.isPending || !scope || !payloadReady(draft),
 					children: save.isPending ? "Saving…" : "Save council",
 				}),
 

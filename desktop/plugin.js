@@ -306,6 +306,43 @@ function ModelPicker({ slot, onChange, providers, required = false }) {
 	});
 }
 
+// Per-slot reasoning effort. Values mirror hermes_constants.VALID_REASONING_EFFORTS
+// plus "none" (explicitly off); "default" leaves the slot unset so the provider /
+// model decides. Stored as the slot's reasoning_effort field.
+const REASONING_OPTIONS = [
+	{ value: "default", label: "Reasoning: default" },
+	{ value: "none", label: "Reasoning: off" },
+	{ value: "minimal", label: "Reasoning: minimal" },
+	{ value: "low", label: "Reasoning: low" },
+	{ value: "medium", label: "Reasoning: medium" },
+	{ value: "high", label: "Reasoning: high" },
+	{ value: "xhigh", label: "Reasoning: xhigh" },
+	{ value: "max", label: "Reasoning: max" },
+	{ value: "ultra", label: "Reasoning: ultra" },
+	{ value: "persistent", label: "Reasoning: persistent" },
+];
+
+function ReasoningSelect({ slot, onChange }) {
+	const known = REASONING_OPTIONS.some((o) => o.value === (slot.reasoning_effort || "default"));
+	const current = known ? slot.reasoning_effort || "default" : "default";
+	return jsxs(Select, {
+		value: current,
+		onValueChange: (v) => onChange({ ...slot, reasoning_effort: v === "default" ? "" : v }),
+		children: [
+			jsx(SelectTrigger, {
+				size: "sm",
+				className: "min-w-36",
+				children: jsx(SelectValue, {}),
+			}),
+			jsx(SelectContent, {
+				children: REASONING_OPTIONS.map((o) =>
+					jsx(SelectItem, { value: o.value, children: o.label }, o.value),
+				),
+			}),
+		],
+	});
+}
+
 function CouncilPage() {
 	const qc = useQueryClient();
 	const cfgQ = useCouncilConfig();
@@ -402,6 +439,15 @@ function CouncilPage() {
 											onChange: (slot) => setSeat(i, slot),
 										}),
 									}),
+									draft.members[i]?.provider
+										? jsx("div", {
+												className: "mt-1.5",
+												children: jsx(ReasoningSelect, {
+													slot: draft.members[i],
+													onChange: (slot) => setSeat(i, slot),
+												}),
+											})
+										: null,
 								],
 							}),
 						},
@@ -432,6 +478,15 @@ function CouncilPage() {
 								onChange: (slot) => setDraft((prev) => ({ ...prev, judge: { ...prev.judge, ...slot } })),
 							}),
 						}),
+						draft.judge?.provider
+							? jsx("div", {
+									className: "mt-1.5",
+									children: jsx(ReasoningSelect, {
+										slot: draft.judge,
+										onChange: (slot) => setDraft((prev) => ({ ...prev, judge: { ...prev.judge, ...slot } })),
+									}),
+								})
+							: null,
 					],
 				}),
 
@@ -455,6 +510,15 @@ function CouncilPage() {
 								onChange: (slot) => setDraft((prev) => ({ ...prev, chairman: { ...prev.chairman, ...slot } })),
 							}),
 						}),
+						draft.chairman?.provider
+							? jsx("div", {
+									className: "mt-1.5",
+									children: jsx(ReasoningSelect, {
+										slot: draft.chairman,
+										onChange: (slot) => setDraft((prev) => ({ ...prev, chairman: { ...prev.chairman, ...slot } })),
+									}),
+								})
+							: null,
 					],
 				}),
 

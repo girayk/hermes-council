@@ -208,10 +208,14 @@ def _normalize_preset(raw: Any) -> dict[str, Any]:
         "lite": _coerce_bool(raw.get("lite"), False),
         # None means 'don't send it — provider default applies'.
         "member_temperature": _coerce_number(raw.get("member_temperature"), float),
-        "chairman_temperature": _coerce_number(raw.get("chairman_temperature"), float)}
+        "chairman_temperature": _coerce_number(raw.get("chairman_temperature"), float),
+        # Per-stage wall-clock deadline for the fan-out (seconds). None = the
+        # engine's 900 s default; must survive normalization or the knob is dead.
+        "stage_timeout": None if isinstance(raw.get("stage_timeout"), bool)
+        else _coerce_number(raw.get("stage_timeout"), float)}
 
 
-_FLAT_PRESET_KEYS = ("members", "judge", "chairman", "lite", "enabled")
+_FLAT_PRESET_KEYS = ("members", "judge", "chairman", "lite", "enabled", "stage_timeout")
 
 
 def normalize_council_config(raw: Any) -> dict[str, Any]:
@@ -351,6 +355,13 @@ def validate_council_payload(raw: Any) -> list[str]:
             problems.extend(
                 f"preset '{label}' chairman: {issue}"
                 for issue in _optional_text_problems(chairman_raw))
+
+        raw_stage_timeout = preset.get("stage_timeout")
+        if raw_stage_timeout is not None:
+            parsed = _coerce_number(raw_stage_timeout, float)
+            if isinstance(raw_stage_timeout, bool) or parsed is None or parsed <= 0:
+                problems.append(
+                    f"preset '{label}': stage_timeout must be a positive number of seconds")
 
         judge = preset.get("judge")
         if isinstance(judge, dict):

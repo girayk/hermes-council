@@ -11,10 +11,11 @@ provider credentials via the engine (call_llm). Routes:
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 router = APIRouter()
 _PKG = Path(__file__).resolve().parent.parent
@@ -132,3 +133,18 @@ def get_full_models(provider: str = ""):
 @router.get("/runs")
 async def runs(limit: int = 30):
     return {"runs": _mod("runstore").list_runs(limit)}
+
+
+@router.get("/runs/{run_id}")
+async def run_detail(run_id: str):
+    """One archived deliberation — the answer the /runs index only summarises.
+
+    ``run_id`` is a 12-hex archive filename, so only that alphabet is accepted
+    (a stray ``..`` or path separator can never reach the filesystem).
+    """
+    if not re.fullmatch(r"[0-9a-f]{6,32}", run_id or ""):
+        raise HTTPException(status_code=404, detail="run not found")
+    record = _mod("runstore").get_run(run_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="run not found")
+    return record

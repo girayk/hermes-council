@@ -13,6 +13,11 @@ import {
 	Button,
 	Codicon,
 	cn,
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogHeader,
+	DialogTitle,
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
@@ -58,6 +63,61 @@ function useRuns() {
 	return useQuery({
 		queryKey: [ID, "runs"],
 		queryFn: async () => (await CTX.rest("/runs?limit=20")).runs || [],
+	});
+}
+
+function useRun(runId) {
+	return useQuery({
+		queryKey: [ID, "run", runId],
+		queryFn: () => CTX.rest(`/runs/${encodeURIComponent(runId)}`),
+		enabled: !!runId,
+		staleTime: 5 * 60_000,
+	});
+}
+
+function RunDialog({ runId, onClose }) {
+	const runQ = useRun(runId);
+	const r = runQ.data;
+	const chair = r?.chairman;
+	return jsx(Dialog, {
+		open: !!runId,
+		onOpenChange: (v) => {
+			if (!v) onClose();
+		},
+		children: jsx(DialogContent, {
+			className: "max-w-2xl",
+			children: jsxs("div", {
+				className: "flex max-h-[70vh] flex-col gap-3",
+				children: [
+					jsx(DialogHeader, {
+						children: jsx(DialogTitle, {
+							className: "pr-8 text-sm font-semibold",
+							children: r?.query || "Deliberation",
+						}),
+					}),
+					jsx(DialogDescription, {
+						className: "text-xs",
+						children: [
+							chair?.provider ? `Chairman: ${chair.provider} · ${chair.model}` : "Chairman",
+							r?.run_id ? ` · ${r.run_id}` : "",
+						].join(""),
+					}),
+					jsx("div", {
+						className:
+							"min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap rounded-md border border-(--ui-stroke-tertiary) p-3 text-xs leading-relaxed text-(--ui-text-primary)",
+						children: runQ.isLoading
+							? "Loading…"
+							: runQ.isError
+								? String(runQ.error?.message || runQ.error)
+								: r?.answer || "(no answer stored for this run)",
+					}),
+					jsx("div", {
+						className: "flex justify-end",
+						children: jsx(Button, { onClick: onClose, children: "Close" }),
+					}),
+				],
+			}),
+		}),
 	});
 }
 
@@ -251,6 +311,7 @@ function CouncilPage() {
 	const cfgQ = useCouncilConfig();
 	const provQ = useProviders();
 	const runsQ = useRuns();
+	const [openRunId, setOpenRunId] = useState(null);
 	// A background refetch must never write the loaded preset back to disk.
 	const [edits, setEdits] = useState(null);
 	const draft = edits ?? cfgQ.data?.preset;
@@ -432,8 +493,11 @@ function CouncilPage() {
 								jsx("div", {
 									className: "space-y-1",
 									children: runsQ.data.map((r) =>
-										jsxs("div", {
-											className: "rounded-md border border-(--ui-stroke-tertiary) px-2.5 py-1.5 text-xs",
+										jsxs("button", {
+											type: "button",
+											onClick: () => setOpenRunId(r.run_id),
+											className:
+												"flex w-full flex-col rounded-md border border-(--ui-stroke-tertiary) px-2.5 py-1.5 text-left text-xs hover:bg-(--ui-bg-elevated)",
 											children: [
 												jsx("div", { className: "truncate text-(--ui-text-primary)", children: r.query }),
 												jsx("div", { className: "text-[0.625rem] text-(--ui-text-quaternary)", children: r.run_id }),
@@ -444,6 +508,8 @@ function CouncilPage() {
 							],
 						})
 					: null,
+
+				jsx(RunDialog, { runId: openRunId, onClose: () => setOpenRunId(null) }),
 			],
 		}),
 	});

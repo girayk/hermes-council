@@ -186,3 +186,29 @@ def test_save_and_load_preserves_fixed_roster(tmp_path, monkeypatch):
     assert len(members) == COUNCIL_SEAT_COUNT
     assert members[0]["provider"] == "openrouter" and members[0]["model"] == "m1"
     assert members[0]["role"] == COUNCIL_SEATS[0]["role"]
+
+
+# ── stage_timeout ───────────────────────────────────────────────────────────
+
+
+def test_stage_timeout_survives_normalize():
+    payload = _payload()
+    payload["presets"]["default"]["stage_timeout"] = 120
+    preset = normalize_council_config(payload)["presets"]["default"]
+    assert preset["stage_timeout"] == 120.0
+    assert normalize_council_config(payload)["stage_timeout"] == 120.0
+
+
+def test_stage_timeout_absent_stays_none():
+    preset = normalize_council_config(_payload())["presets"]["default"]
+    assert preset["stage_timeout"] is None
+
+
+def test_validate_accepts_positive_stage_timeout_and_rejects_bad_ones():
+    payload = _payload()
+    payload["presets"]["default"]["stage_timeout"] = 90
+    assert validate_council_payload(payload) == []
+    for bad in (0, -5, "abc", True):
+        payload["presets"]["default"]["stage_timeout"] = bad
+        problems = validate_council_payload(payload)
+        assert any("stage_timeout" in p for p in problems), bad
